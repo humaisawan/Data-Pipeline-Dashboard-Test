@@ -1,0 +1,13 @@
+# Exclude node_modules — rebuilt fresh inside Docker
+node_modules
+
+# Exclude environment files
+.env
+
+# Exclude git files
+.git
+.gitignore
+
+# Exclude development logs
+npm-debug.log
+*.log

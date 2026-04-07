@@ -1,0 +1,79 @@
+version: '3.8'
+
+services:
+
+  # ─── Redis ─────────────────────────────────────────────────────────────────
+  # Message broker used by BullMQ to store job queues and schedules
+  redis:
+    image: redis:7-alpine
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    restart: always
+    volumes:
+      - redis_data:/data
+    networks:
+      - trace-energy-network
+
+  # ─── Pipeline ──────────────────────────────────────────────────────────────
+  # Node/Express application that polls devices and meters every 5 minutes
+  # and serves the REST API for the dashboard on port 3001
+  pipeline:
+    build:
+      context: ./pipeline-source-code
+      dockerfile: Dockerfile
+    restart: always
+    ports:
+      # Expose port 3001 to host so the browser can call the API directly
+      # React app runs in the browser — not inside Docker
+      # So API calls go browser → localhost:3001 → this container
+      - "3001:3001"
+    environment:
+      - NODE_ENV=production
+      - PORT=3001
+      # Redis uses service name not 127.0.0.1 — containers communicate
+      # via service names on the Docker network
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      # DB directory is mounted as a volume below.
+      # Use an absolute path so runtime is unambiguous.
+      - DB_PATH=/data/asset-register.sqlite3
+      - TRACE_ENERGY_API_BASE_URL=https://data-gen-api.trace-energy.cloud
+      - POLL_CONCURRENCY=10
+      - LOG_LEVEL=info
+      # In Docker the dashboard is served by nginx on port 80
+      # CORS must allow requests from http://localhost (no port = port 80)
+      - DASHBOARD_URL=http://localhost
+    volumes:
+      # Mount entire data/ directory — NOT just the sqlite3 file.
+      # WAL mode creates -wal and -shm companion files that must
+      # stay together with the main database file.
+      - ./data:/data
+    depends_on:
+      - redis
+    networks:
+      - trace-energy-network
+
+  # ─── Dashboard ─────────────────────────────────────────────────────────────
+  # nginx serving the built React dashboard on port 80
+  # The React app makes API calls to http://localhost:3001 from the browser
+  # which hits the pipeline container via the exposed host port above
+  dashboard:
+    build:
+      context: ./dashboard-source-code
+      dockerfile: Dockerfile
+      args:
+        # Build-time Vite env var (baked into the static JS bundle)
+        VITE_APP_BASE_URL: http://localhost:3001
+    restart: always
+    ports:
+      - "80:80"
+    depends_on:
+      - pipeline
+    networks:
+      - trace-energy-network
+
+volumes:
+  redis_data:
+
+networks:
+  trace-energy-network:
+    driver: bridge
